@@ -7,32 +7,18 @@ Use the bundled `scripts/session-log` executable. It needs Python 3.9+, Git, and
 
 ## Start a collection
 
-From the project checkout, point SESSION_LOG_ROOT at a private persistent directory visible at the same path in each participating pane. Choose a host bind mount or durable volume in a container. Use an ignored directory if it is inside the checkout. The launcher records the resolved checkout path, so run both panes in the same container/worktree.
+In the project checkout run `session-log enable --root /persistent/agent-traces/projects/PROJECT/runs`. Use a separate private Git clone on a persistent mount for portable storage. Enable merges SessionStart, Stop, and SessionEnd handlers into the project's Codex hooks. Review and trust those handlers via `/hooks` and start a fresh Codex session. The root is stored per worktree. `session-log status` shows the destination and active IDs. `session-log disable` removes that opt-in.
 
-```sh
-export SESSION_LOG_ROOT=/persistent/project/session-logs
-rec="${CODEX_HOME:-$HOME/.codex}/skills/collect-session/scripts/session-log"
-"$rec" launch 'Inspect the attention benchmark and explain the measured workload.'
-```
+An interactive run uses Codex's native thread ID as RUN_ID. Each checkpoint snapshots the transcript path supplied by Codex. Use `RUN_ID=<uuid> session-log transcript` to read it. The native transcript format depends on the Codex version. For the earlier streaming exec workflow, `SESSION_LOG_ROOT=/path/to/runs session-log launch 'prompt'` still emits the original human/Codex event envelopes.
 
-The launcher prints an export line for the second pane. Paste it into that pane, set `rec` there too, and run commands from the project checkout. Each launch gets a separate UUID. An interactive terminal accepts follow-up prompts against the same Codex thread. Empty input finishes the session. This entry point uses Codex exec's event stream. Ordinary TUI and desktop chats are outside its collection scope.
-
-## Read or filter later
-
-```sh
-"$rec" transcript
-"$rec" transcript | jq -c 'select(.kind == "human")'
-"$rec" transcript | jq -c 'select(.payload.type? == "item.completed") | .payload.item'
-```
-
-The session manifest contains the native thread ID. The transcript is append-only JSONL in emission order. The wrapper records the supplied prompt and child exit code separately and retains the CLI event payload. For command executions, the started item describes the agent action and the completed item carries output and exit status under the same item ID. Use event type and item ID to interpret other tool types. Keep the original stream for future filters.
+Select completed runs or individual decisions for export. From any clone of the trace repo, use `session-log export --root projects/PROJECT/runs --run "$RUN_ID" --output examples.jsonl`. Inspect role-labelled context and assistant targets before training. Use `--selection selected.jsonl` to export specific run_id/event_line pairs. The initial adapter covers text and tool interactions; evaluate the tokenizer/template rendering for your training stack.
 
 ## Attach a benchmark
 
 ```sh
-"$rec" bench -- python3 benchmarks/my_attention_case.py
-"$rec" list
-"$rec" compare "$FIRST_BENCH_ID" "$SECOND_BENCH_ID"
+session-log bench -- python3 benchmarks/my_attention_case.py
+session-log list
+session-log compare "$FIRST_BENCH_ID" "$SECOND_BENCH_ID"
 ```
 
 The recorder creates a benchmark UUID and runs the command from the root of a private checkout materialized from HEAD plus a binary Git patch. The patch includes tracked edits, deletions, and new nonignored files, using a temporary index. Use relative project paths. Snapshots cover the main Git worktree. Submodule contents, ignored inputs, installed packages, and prebuilt libraries need their own provenance when they supply measured code. For compiled kernels, build or JIT from the snapshot and record the loaded binary digest and its build/source identity. A source patch alone cannot establish which installed binary executed.

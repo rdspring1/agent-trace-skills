@@ -1,32 +1,59 @@
 # agent-trace-skills
 
-Reusable skills for capturing agent sessions and experiment results, and turning them into training and evaluation data.
+Collect Codex sessions and benchmark evidence for supervised fine-tuning and evaluation. Keep the skill here and store the actual traces in a **separate private Git repository**. Engineers can review and push a completed run using ordinary Git.
 
-[collect-session](skills/collect-session/SKILL.md) records the human prompts, agent actions, and tool results from a Codex session you explicitly launch. Each session gets a run ID. An engineer can use that ID in another pane to attach benchmark measurements and the source changes behind them. The structured records can be filtered later when selecting examples for supervised fine-tuning (SFT) or evaluation.
+## Install once per environment
 
-## Install for Codex
-
-From this repository, run the sync script. It requires Bash and rsync and installs the bundled skills under `${CODEX_HOME:-$HOME/.codex}/skills/`. Rerun it after pulling updates.
+Run `./sync-codex.sh` from this repository. Add the following directory to your shell's PATH. The recorder requires Python 3.9+, Git, and a Codex CLI with project lifecycle hooks. Interactive capture was exercised with Codex CLI 0.174.0.
 
 ```sh
-./sync-codex.sh
+export PATH="${CODEX_HOME:-$HOME/.codex}/skills/collect-session/scripts:$PATH"
 ```
 
-## Record a session
+## Enable once per worktree
 
-From the Git checkout you want to record, choose a persistent log directory shared by both panes. The launcher requires Python 3.9+, Git, and a Codex CLI with JSON event output.
+Clone your private trace repository onto persistent storage. In Docker, bind-mount the clone at a stable path such as `/persistent/agent-traces`. A clone created inside the container should also live on that mount. Both panes should see the same project checkout and mounted path.
 
 ```sh
-export SESSION_LOG_ROOT="$HOME/session-logs"
-rec="${CODEX_HOME:-$HOME/.codex}/skills/collect-session/scripts/session-log"
-"$rec" launch 'Inspect the attention benchmark and explain the workload.'
+git clone <private-traces-remote> /persistent/agent-traces
+cd /workspace/pytorch
+session-log enable --root /persistent/agent-traces/projects/pytorch/runs
+codex
 ```
 
-In a second pane in the same checkout, paste the launcher's printed export line. To read the transcript, run:
+Enable writes the destination under this worktree's Git metadata and adds collection handlers to `.codex/hooks.json`. The handlers reference the local recorder installation. Review the project and trust the handlers in Codex with `/hooks`, then start a fresh session. Future ordinary launches in the enabled checkout use their native thread ID as the run ID. The local setting belongs to this worktree. Run `session-log disable` to stop collection here.
+
+## Use another pane
 
 ```sh
-rec="${CODEX_HOME:-$HOME/.codex}/skills/collect-session/scripts/session-log"
-"$rec" transcript
+cd /workspace/pytorch
+session-log status
+session-log bench -- python3 benchmarks/transformer/sdpa.py
 ```
 
-The [skill guide](skills/collect-session/SKILL.md) shows how to attach a benchmark, compare two invocations, and reconstruct source from a commit and patch. Benchmarks supply their own correctness results, timing samples, and profiler paths.
+With one active recorded thread, the benchmark attaches automatically. For multiple threads, copy an ID from `status` and use `session-log bench --run "$RUN_ID" -- …`. An unclean shutdown can leave a thread marked active. Select the intended ID explicitly in that case. Run `RUN_ID=<uuid> session-log transcript` to read its JSONL. Codex checkpoints transcripts at turn completion and normal session end.
+
+## Send a completed run upstream
+
+In the trace clone, inspect the transcript and source patch, then stage just the selected run. Run directories can contain prompts, tool output, uncommitted source, and profiler data.
+
+```sh
+cd /persistent/agent-traces
+RUN_ID=<completed-run-uuid>
+git add -- "projects/pytorch/runs/$RUN_ID"
+git diff --cached --stat
+git commit -m "Record PyTorch run $RUN_ID"
+git push
+```
+
+Collection writes local files. The commands above are the explicit publication step. For large profiler files, configure Git LFS on the trace remote before adding them.
+
+## Filter, then export
+
+Start with one completed run. Each exported row contains preceding role-labelled history in `input`, the assistant decision in `output`, and its source `run_id` and `event_line`. Benchmark results from other panes stay outside the training context unless the conversation itself contains them.
+
+```sh
+session-log export --root projects/pytorch/runs --run "$RUN_ID" --output examples.jsonl
+```
+
+For a curated dataset, pass `--selection selected.jsonl` in place of `--run`. Each selection row identifies one assistant decision, for example `{"run_id":"<uuid>","event_line":11}`. The exporter retains earlier events as context and writes only the selected targets. The resulting JSONL is input to NeMo Skills' code-SFT preparation step. Pick the model tokenizer and prompt template there. See the [NeMo code-SFT configuration](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/training/data_preparation_utils/config/code_sft.yaml) and the [skill guide](skills/collect-session/SKILL.md).

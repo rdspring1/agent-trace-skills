@@ -13,6 +13,11 @@ import sys
 import tempfile
 import uuid
 
+sys.dont_write_bytecode = True
+
+from project_capture import capture, enable, project_paths
+from sft_export import export_rows
+
 
 def git(*args, cwd=None, **kwargs):
     return subprocess.run(["git", *args], cwd=cwd, check=True, **kwargs)
@@ -115,24 +120,76 @@ def benchmark(run, project, command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="cmd", required=True)
+    subs.add_parser("hook", help="handle a native Codex lifecycle event")
+    subs.add_parser("enable").add_argument("--root", required=True, type=Path)
+    subs.add_parser("status")
+    subs.add_parser("disable")
+    export = subs.add_parser("export")
+    export.add_argument("--format", choices=["nemo-code-sft"], default="nemo-code-sft")
+    selection = export.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--run", action="append", help="selected run ID (repeatable)")
+    selection.add_argument("--selection", type=Path, help="JSONL of run_id and event_line pairs")
+    export.add_argument("--root", type=Path, help="trace root in a local or cloned trace repository")
+    export.add_argument("--output", type=Path, required=True)
     subs.add_parser("launch").add_argument("prompt")
-    subs.add_parser("bench").add_argument("command", nargs=argparse.REMAINDER)
+    bench = subs.add_parser("bench")
+    bench.add_argument("--run")
+    bench.add_argument("command", nargs=argparse.REMAINDER)
     subs.add_parser("transcript")
     subs.add_parser("list")
     subs.add_parser("compare").add_argument("ids", nargs=2)
     args = parser.parse_args()
     os.umask(0o077)
-    project = Path(git("rev-parse", "--show-toplevel", capture_output=True, text=True).stdout.strip()).resolve()
-    root = Path(os.environ["SESSION_LOG_ROOT"]).resolve()
+    if args.cmd == "hook":
+        capture(json.load(sys.stdin))
+        return 0
+    project, config = project_paths(Path.cwd())
+    if args.cmd == "export" and args.root:
+        export_rows(args.root.expanduser().resolve(), args.run, args.selection, args.output)
+        return 0
+    if project is None:
+        parser.error("run from a Git checkout")
+    configured = Path(os.fsdecode(config.read_bytes())) if config.exists() else None
+    if args.cmd == "status":
+        print(f"{project}: {configured or 'disabled'}")
+        if configured:
+            for path in sorted(configured.glob("*/session.json")):
+                meta = json.loads(path.read_text())
+                if meta.get("active") and meta["project"] == str(project):
+                    print(f"active {meta['run_id']}")
+        return 0
+    if args.cmd == "disable":
+        config.unlink(missing_ok=True)
+        return 0
+    location = args.root if args.cmd == "enable" else os.getenv("SESSION_LOG_ROOT") or configured
+    if not location:
+        parser.error("enable --root PATH or set SESSION_LOG_ROOT")
+    root = Path(location).expanduser().resolve()
     if root.is_relative_to(project) and subprocess.run(
         ["git", "check-ignore", "-q", str(root / "collection-probe")], cwd=project
     ).returncode:
         parser.error("use an ignored run root or one outside the checkout")
+    if args.cmd == "enable":
+        enable(project, config, root, Path(__file__).resolve())
+        return 0
+    if args.cmd == "export":
+        export_rows(root, args.run, args.selection, args.output)
+        return 0
     if args.cmd == "launch":
         run = root / new_id()
         run.mkdir(parents=True)
         return launch(run, project, args.prompt)
-    run = root / str(uuid.UUID(os.environ["RUN_ID"]))
+    selected = getattr(args, "run", None) or os.getenv("RUN_ID")
+    if not selected:
+        candidates = []
+        for path in root.glob("*/session.json"):
+            meta = json.loads(path.read_text())
+            if meta.get("active") and meta["project"] == str(project):
+                candidates.append(meta["run_id"])
+        if len(candidates) != 1:
+            parser.error("set RUN_ID to select a session; use status to see active IDs")
+        selected = candidates[0]
+    run = root / str(uuid.UUID(selected))
     if json.loads((run / "session.json").read_text())["project"] != str(project):
         parser.error("run belongs to a different checkout")
     if args.cmd == "bench":
