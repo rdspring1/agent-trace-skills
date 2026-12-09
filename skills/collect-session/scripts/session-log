@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Collect opt-in project sessions and benchmark records on a shared filesystem."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+def git(*args, cwd=None, **kwargs):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, **kwargs)
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def new_id():
+    return str(uuid.uuid4())
+
+
+def launch(run, project, prompt):
+    write_json(run / "session.json", {"run_id": run.name, "project": str(project)})
+    env = dict(os.environ, RUN_ID=run.name)
+    print(f"export RUN_ID={run.name} SESSION_LOG_ROOT={shlex.quote(str(run.parent))}", flush=True)
+    thread = None
+    while prompt:
+        command = ["codex", "exec"]
+        if thread:
+            command += ["resume", thread]
+        with (run / "transcript.jsonl").open("a") as log:
+            def record(kind, payload):
+                log.write(json.dumps({"kind": kind, "payload": payload}) + "\n")
+                log.flush()
+
+            record("human", prompt)
+            with subprocess.Popen(command + ["--json", "-"], cwd=project, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+                for line in proc.stdout:
+                    event = json.loads(line)
+                    record("codex", event)
+                    if event["type"] == "thread.started":
+                        observed = str(uuid.UUID(event["thread_id"]))
+                        if thread and observed != thread:
+                            raise ValueError("Codex resumed a different thread")
+                        thread = observed
+                        write_json(run / "session.json", {"run_id": run.name, "project": str(project),
+                                                          "thread_id": thread})
+                    print(line, end="", flush=True)
+                status = proc.wait()
+            record("exit", status)
+        if status or not sys.stdin.isatty():
+            return status
+        if not thread:
+            raise ValueError("Codex did not report a thread ID")
+        try:
+            prompt = input("Codex prompt (empty to finish)> ")
+        except EOFError:
+            break
+    return 0
+
+
+def benchmark(run, project, command):
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        raise ValueError("bench requires a command")
+    dest = run / "benchmarks" / new_id()
+    dest.mkdir(parents=True)
+    head = git("rev-parse", "HEAD", cwd=project, capture_output=True, text=True).stdout.strip()
+    patch = dest / "source.patch"
+    meta = {"id": dest.name, "run_id": run.name, "commit": head, "argv": command,
+            "status": "preparing"}
+    record = dest / "invocation.json"
+    write_json(record, meta)
+    print(dest, flush=True)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+            git("read-tree", head, cwd=project, env=env)
+            git("add", "-A", "--", ".", cwd=project, env=env)
+            with patch.open("wb") as out:
+                git("diff", "--cached", "--binary", "--full-index", "--no-ext-diff",
+                    "--no-textconv", head, cwd=project, env=env, stdout=out)
+            meta["patch_sha256"] = hashlib.sha256(patch.read_bytes()).hexdigest()
+            src = Path(tmp) / "source"
+            git("clone", "--quiet", "--shared", "--no-checkout", str(project), str(src))
+            git("checkout", "--quiet", "--detach", head, cwd=src)
+            if patch.stat().st_size:
+                git("apply", "--binary", str(patch), cwd=src)
+            meta["status"] = "running"
+            write_json(record, meta)
+            child = dict(os.environ, RUN_ID=run.name, BENCH_DIR=str(dest),
+                         BENCH_RESULT=str(dest / "result.json"))
+            with (dest / "stdout.log").open("wb") as out, (dest / "stderr.log").open("wb") as err:
+                status = subprocess.run(command, cwd=src, env=child, stdout=out, stderr=err).returncode
+            meta.update(status="finished", exit_code=status)
+            return status
+    except BaseException:
+        meta["status"] = "interrupted"
+        raise
+    finally:
+        write_json(record, meta)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="cmd", required=True)
+    subs.add_parser("launch").add_argument("prompt")
+    subs.add_parser("bench").add_argument("command", nargs=argparse.REMAINDER)
+    subs.add_parser("transcript")
+    subs.add_parser("list")
+    subs.add_parser("compare").add_argument("ids", nargs=2)
+    args = parser.parse_args()
+    os.umask(0o077)
+    project = Path(git("rev-parse", "--show-toplevel", capture_output=True, text=True).stdout.strip()).resolve()
+    root = Path(os.environ["SESSION_LOG_ROOT"]).resolve()
+    if root.is_relative_to(project) and subprocess.run(
+        ["git", "check-ignore", "-q", str(root / "collection-probe")], cwd=project
+    ).returncode:
+        parser.error("use an ignored run root or one outside the checkout")
+    if args.cmd == "launch":
+        run = root / new_id()
+        run.mkdir(parents=True)
+        return launch(run, project, args.prompt)
+    run = root / str(uuid.UUID(os.environ["RUN_ID"]))
+    if json.loads((run / "session.json").read_text())["project"] != str(project):
+        parser.error("run belongs to a different checkout")
+    if args.cmd == "bench":
+        return benchmark(run, project, args.command)
+    if args.cmd == "transcript":
+        with (run / "transcript.jsonl").open() as transcript:
+            shutil.copyfileobj(transcript, sys.stdout)
+    elif args.cmd == "list":
+        for path in sorted(run.glob("benchmarks/*/invocation.json"), key=lambda p: p.stat().st_mtime_ns):
+            print(path.parent.name, json.loads(path.read_text())["status"])
+    else:
+        for key in args.ids:
+            directory = run / "benchmarks" / str(uuid.UUID(key))
+            result = directory / "result.json"
+            print(json.dumps({"invocation": json.loads((directory / "invocation.json").read_text()),
+                              "result": json.loads(result.read_text()) if result.exists() else None},
+                             indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
