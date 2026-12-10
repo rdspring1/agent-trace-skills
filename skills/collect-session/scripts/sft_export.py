@@ -24,6 +24,8 @@ def messages(row, native):
         kind = payload.get("type")
         if kind == "message" and payload.get("role") == "assistant":
             yield "assistant", "".join(x["text"] for x in payload["content"] if x["type"] == "output_text")
+        elif kind == "additional_tools" and payload.get("role") == "developer":
+            yield "developer", {"type": kind, "tools": payload["tools"]}
         elif kind in ("function_call", "custom_tool_call"):
             yield "assistant", {k: payload[k] for k in ("type", "name", "arguments", "input", "call_id") if k in payload}
         elif kind in ("function_call_output", "custom_tool_call_output"):
@@ -71,17 +73,20 @@ def export_rows(root, ids, selection, output):
                 run = root / str(uuid.UUID(run_id))
                 meta = json.loads((run / "session.json").read_text())
                 history = []
+                has_user = False
                 initial_count = count
                 with (run / "transcript.jsonl").open() as source:
                     for line_number, line in enumerate(source, 1):
                         for role, content in messages(json.loads(line), meta.get("format") == "codex-native"):
-                            if role == "assistant" and history and content and (wanted is None or line_number in wanted):
+                            if role == "user":
+                                has_user = True
+                            if role == "assistant" and has_user and content and (wanted is None or line_number in wanted):
                                 example = {"input": json.dumps(history, ensure_ascii=False),
                                            "output": content if isinstance(content, str) else json.dumps(content),
                                            "run_id": run_id, "event_line": line_number}
                                 rows.write(json.dumps(example, ensure_ascii=False) + "\n")
                                 count += 1
-                            if role == "user" or history:
+                            if has_user or role == "developer":
                                 history.append({"role": role, "content": content})
                 if wanted is not None and count - initial_count != len(wanted):
                     raise ValueError(f"selection includes unavailable assistant targets in {run_id}")

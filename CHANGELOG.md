@@ -10,3 +10,7 @@
 - Added active-run lookup for benchmarks and a NeMo code-SFT export for selected runs or individual decisions.
 - Documented the Docker workflow for collecting into a mounted private Git clone and pushing completed runs explicitly.
 - Added a top-level `enable.sh` script that derives a home-directory trajectory destination from the current Git worktree.
+
+### Fixed
+
+- Preserve Codex developer tool declarations as input context when exporting SFT examples.
