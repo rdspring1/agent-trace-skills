@@ -1,6 +1,6 @@
 # agent-trace-skills
 
-Collect Codex sessions and benchmark evidence for supervised fine-tuning and evaluation. Keep the skill here and store the actual traces in a **separate private Git repository**. Engineers can review and push a completed run using ordinary Git.
+Collect Codex sessions and benchmark evidence for supervised fine-tuning and evaluation. Store trajectories under your home directory or in a **separate private Git repository**. Engineers can review and push a completed run using ordinary Git.
 
 ## Install once per environment
 
@@ -12,7 +12,16 @@ export PATH="${CODEX_HOME:-$HOME/.codex}/skills/collect-session/scripts:$PATH"
 
 ## Enable once per worktree
 
-Clone your private trace repository onto persistent storage. In Docker, bind-mount the clone at a stable path such as `/persistent/agent-traces`. A clone created inside the container should also live on that mount. Both panes should see the same project checkout and mounted path.
+For home-directory storage, run the top-level script from your agent-trace-skills clone while inside the target checkout:
+
+```sh
+cd /workspace/pytorch/aten
+/path/to/agent-trace-skills/enable.sh
+```
+
+This mirrors the absolute Git worktree path under `~/trajectories`. In this example, each session gets `~/trajectories/workspace/pytorch/<RUN_ID>/transcript.jsonl`.
+
+For a shared destination, clone your private trace repository onto persistent storage. In Docker, bind-mount the clone at a stable path such as `/persistent/agent-traces`. A clone created inside the container should also live on that mount. Both panes should see the same project checkout and mounted path.
 
 ```sh
 git clone <private-traces-remote> /persistent/agent-traces

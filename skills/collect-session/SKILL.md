@@ -7,7 +7,7 @@ Use the bundled `scripts/session-log` executable. It needs Python 3.9+, Git, and
 
 ## Start a collection
 
-In the project checkout run `session-log enable --root /persistent/agent-traces/projects/PROJECT/runs`. Use a separate private Git clone on a persistent mount for portable storage. Enable merges SessionStart, Stop, and SessionEnd handlers into the project's Codex hooks. Review and trust those handlers via `/hooks` and start a fresh Codex session. The root is stored per worktree. `session-log status` shows the destination and active IDs. `session-log disable` removes that opt-in.
+For home-directory storage, run `/path/to/agent-trace-skills/enable.sh` from anywhere in the checkout. It mirrors the absolute worktree path under `~/trajectories/`. For a custom destination, run `session-log enable --root /persistent/agent-traces/projects/PROJECT/runs`. Use a separate private Git clone on a persistent mount for portable storage. Enable merges SessionStart, Stop, and SessionEnd handlers into the project's Codex hooks. Review and trust those handlers via `/hooks` and start a fresh Codex session. The root is stored per worktree. `session-log status` shows the destination and active IDs. `session-log disable` removes that opt-in.
 
 An interactive run uses Codex's native thread ID as RUN_ID. Each checkpoint snapshots the transcript path supplied by Codex. Use `RUN_ID=<uuid> session-log transcript` to read it. The native transcript format depends on the Codex version. For the earlier streaming exec workflow, `SESSION_LOG_ROOT=/path/to/runs session-log launch 'prompt'` still emits the original human/Codex event envelopes.
 

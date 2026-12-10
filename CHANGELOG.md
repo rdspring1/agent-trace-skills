@@ -9,3 +9,4 @@
 - Added per-worktree opt-in for ordinary Codex launches and native thread-ID capture via lifecycle hooks.
 - Added active-run lookup for benchmarks and a NeMo code-SFT export for selected runs or individual decisions.
 - Documented the Docker workflow for collecting into a mounted private Git clone and pushing completed runs explicitly.
+- Added a top-level `enable.sh` script that derives a home-directory trajectory destination from the current Git worktree.
