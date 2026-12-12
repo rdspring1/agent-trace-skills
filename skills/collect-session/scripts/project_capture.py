@@ -67,7 +67,8 @@ def capture_child(run, event):
                     if not line.endswith(b"\n"):
                         break
                     row = json.loads(line)
-                    if row.get("type") != "response_item":
+                    if row.get("type") != "response_item" or row.get("metadata", {}).get("inherited_user_message"):
+                        # A forked rollout can include the parent's earlier tool calls and messages.
                         continue
                     item = row.get("payload", {})
                     if item.get("type") == "message":

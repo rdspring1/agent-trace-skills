@@ -15,4 +15,6 @@
 
 ### Fixed
 
+- Exclude inherited parent history when attributing actions to a forked subagent.
+
 - Preserve Codex developer tool declarations as input context when exporting SFT examples.
