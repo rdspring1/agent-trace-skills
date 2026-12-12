@@ -7,11 +7,17 @@ Use the bundled `scripts/session-log` executable. It needs Python 3.9+, Git, and
 
 ## Start a collection
 
-For home-directory storage, run `/path/to/agent-trace-skills/enable.sh` from anywhere in the checkout. It mirrors the absolute worktree path under `~/trajectories/`. For a custom destination, run `session-log enable --root /persistent/agent-traces/projects/PROJECT/runs`. Use a separate private Git clone on a persistent mount for portable storage. Enable merges SessionStart, Stop, and SessionEnd handlers into the project's Codex hooks. Review and trust those handlers via `/hooks` and start a fresh Codex session. The root is stored per worktree. `session-log status` shows the destination and active IDs. `session-log disable` removes that opt-in.
+For home-directory storage, run `/path/to/agent-trace-skills/enable.sh` from anywhere in the checkout. It mirrors the absolute worktree path under `~/trajectories/`. For a custom destination, run `session-log enable --root /persistent/agent-traces/projects/PROJECT/runs`. Use a separate private Git clone on a persistent mount for portable storage. Enable merges SessionStart, Stop, SessionEnd, SubagentStart, and SubagentStop handlers into the project's Codex hooks. Review and trust those handlers via `/hooks` and start a fresh Codex session. The root is stored per worktree. `session-log status` shows the destination and active IDs. `session-log disable` removes that opt-in.
 
 An interactive run uses Codex's native thread ID as RUN_ID. Each checkpoint snapshots the transcript path supplied by Codex. Use `RUN_ID=<uuid> session-log transcript` to read it. The native transcript format depends on the Codex version. For the earlier streaming exec workflow, `SESSION_LOG_ROOT=/path/to/runs session-log launch 'prompt'` still emits the original human/Codex event envelopes.
 
 Select completed runs or individual decisions for export. From any clone of the trace repo, use `session-log export --root projects/PROJECT/runs --run "$RUN_ID" --output examples.jsonl`. Inspect role-labelled context and assistant targets before training. Use `--selection selected.jsonl` to export specific run_id/event_line pairs. The initial adapter covers text and tool interactions; evaluate the tokenizer/template rendering for your training stack.
+
+## Review delegated work
+
+Re-run enable after updating and review the new hooks in Codex. Under the parent run, inspect `subagents/agent-*/turn-*-Subagent*.json` for lifecycle events and the final report. Each stop record names its filtered child transcript when Codex supplies one. A null transcript means only the hook metadata and final report were available. Child snapshots can contain previous turns. Use the native call IDs to pair actions and results. Keep child-only evidence separate from the parent training input until it is reported back.
+
+For optimization experiments, ask participating agents to give brief visible updates about the hypothesis, the measurement that could distinguish it, and the outcome with its benchmark ID. Capture those updates as decision evidence.
 
 ## Attach a benchmark
 

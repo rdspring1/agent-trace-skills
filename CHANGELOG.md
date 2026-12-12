@@ -11,6 +11,8 @@
 - Documented the Docker workflow for collecting into a mounted private Git clone and pushing completed runs explicitly.
 - Added a top-level `enable.sh` script that derives a home-directory trajectory destination from the current Git worktree.
 
+- Capture subagent lifecycle, visible reports, tool calls, and results under the parent run.
+
 ### Fixed
 
 - Preserve Codex developer tool declarations as input context when exporting SFT examples.
